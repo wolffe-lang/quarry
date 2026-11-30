@@ -19,6 +19,10 @@ use std.time
 use tty
 use ui
 
+/// quarry's version, printed by `quarry --version`; tools/check-version holds
+/// the printed line to it.
+const VERSION: str = "0.1.0"
+
 /// The longest input quarry drains in one turn before it draws.
 const DRAIN_MAX: int = 262144
 
@@ -1247,10 +1251,14 @@ fn main() -> !int {
 	if (args.get(0) else "") == "--worker" {
 		return worker.main(args[1..args.len])
 	}
+	if args.len == 1 && args[0] == "--version" {
+		print("quarry {VERSION}")
+		return 0
+	}
 
 	// One directory at most: the left pane's. The right pane is a view
 	if args.len > 1 {
-		eprint("usage: quarry [DIR]")
+		eprint("usage: quarry [DIR] | --version")
 		return 2
 	}
 
