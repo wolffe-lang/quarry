@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""check-version: `quarry --version` prints the one version quarry.lu holds.
+
+    python3 -I tools/check-version --bin QUARRY     the row, on a built quarry
+    python3 -I tools/check-version --self-test      the row's own cases; builds nothing
+
+quarry.lu holds the version in one constant, `const VERSION: str = "N.N.N"`.
+The row runs `QUARRY --version` and requires exactly `quarry N.N.N` and a
+newline on standard output, nothing on standard error and status 0. It
+prints `PASS version N.N.N` or `FAIL version: why`; exit 0 on a pass, 1 on a
+failure.
+"""
+import argparse
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CONST = re.compile(r'^const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$', re.M)
+
+
+def check(root, binary):
+    if not pathlib.Path(binary).is_file():
+        return 'no binary at %s' % binary, None
+    out = subprocess.run([binary, '--version'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if out.returncode != 0 or out.stderr or not re.fullmatch(r'quarry [0-9]+\.[0-9]+\.[0-9]+\n', out.stdout):
+        return 'want `quarry N.N.N`, status 0; got status %d, stdout %r, stderr %r' % (
+            out.returncode, out.stdout, out.stderr), None
+    held = CONST.findall((root / 'quarry.lu').read_text(encoding='utf-8'))
+    if len(held) != 1:
+        return 'quarry.lu holds %d VERSION constants, not one' % len(held), None
+    if out.stdout != 'quarry %s\n' % held[0]:
+        return 'printed %r; quarry.lu holds %s' % (out.stdout, held[0]), None
+    return None, held[0]
+
+
+def self_test():
+    def case(name, const, script, failing):
+        with tempfile.TemporaryDirectory() as t:
+            base = pathlib.Path(t)
+            (base / 'quarry.lu').write_text(const)
+            fake = base / 'quarry'
+            fake.write_text('#!/bin/sh\n' + script)
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            why, _ = check(base, str(fake))
+            ok = (why is None) != failing
+            print('%s version-self-test/%s' % ('PASS' if ok else 'FAIL', name))
+            return ok
+    good = 'const VERSION: str = "1.2.3"\n'
+    oks = [
+        case('agree', good, "echo 'quarry 1.2.3'\n", False),
+        case('other-number', good, "echo 'quarry 1.2.4'\n", True),
+        case('refused-as-directory', good, "echo 'quarry: no such directory: --version' >&2; exit 1\n", True),
+        case('stderr', good, "echo 'quarry 1.2.3'; echo note >&2\n", True),
+        case('no-constant', 'fn main() {}\n', "echo 'quarry 1.2.3'\n", True),
+    ]
+    return 0 if all(oks) else 1
+
+
+def main():
+    p = argparse.ArgumentParser(description='quarry --version prints the one version quarry.lu holds.')
+    p.add_argument('--root', type=pathlib.Path, default=ROOT)
+    p.add_argument('--bin')
+    p.add_argument('--self-test', action='store_true')
+    a = p.parse_args()
+    if a.self_test:
+        return self_test()
+    if not a.bin:
+        p.error('--bin QUARRY is required')
+    why, version = check(a.root, a.bin)
+    if why:
+        print('FAIL version: ' + why)
+        return 1
+    print('PASS version %s' % version)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
